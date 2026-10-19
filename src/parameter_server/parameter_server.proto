@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+service ParameterServer{
+    rpc Pull (PullRequest) returns (PullResponse);
+    rpc Push (PushRequest) returns (PushResponse);
+}
+
+message Range {
+    int64 start = 1;
+    int64 end = 2;
+}
+
+message Vector {
+    repeated double values = 1;
+}
+
+message PullRequest {
+    repeated int64 keys = 1;
+    Range range = 2;
+}
+
+message PullResponse {
+    repeated Vector values = 1;
+}
+
+message PushRequest {
+    repeated int64 keys = 1;
+    repeated Vector gradients = 2;
+    Range range = 3;
+}
+
+message PushResponse{
+    bool success = 1;
+}
