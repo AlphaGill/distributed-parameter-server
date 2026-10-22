@@ -3,6 +3,8 @@ syntax = "proto3";
 service ParameterServer{
     rpc Pull (PullRequest) returns (PullResponse);
     rpc Push (PushRequest) returns (PushResponse);
+    rpc SubmitTask (TaskRequest) returns (TaskResponse);  // accept a task and run it once its dependencies finish
+    rpc WaitTask (WaitRequest) returns (TaskResponse); // block until a task finishes
 }
 
 message Range {
@@ -31,4 +33,21 @@ message PushRequest {
 
 message PushResponse{
     bool success = 1;
+}
+
+message TaskRequest {
+    string handle = 1; // name of this task
+    repeated string depends_on = 2; // handles of earlier tasks that must complete first
+    oneof op { // the task is either a push or a pull
+        PushRequest push = 3;
+        PullRequest pull = 4;
+    }
+}
+
+message TaskResponse {
+    bool success = 1;
+}
+
+message WaitRequest {
+    string handle = 1; // handle of task to wait for
 }
