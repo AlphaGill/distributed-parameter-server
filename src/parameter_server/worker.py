@@ -32,6 +32,7 @@ def push(stub, start, end, grads: list[list[float]]) -> bool:
 # run rounds of pull, compute, push on [start, end)
 # returns False if a push is not acknowledged
 def run_worker(stub, start, end, iters) -> bool:
+    #TODO: add random sleep if delay is True
     for i in range(iters):
         weights = pull(stub, start, end)
         grads = compute(weights)
@@ -40,4 +41,3 @@ def run_worker(stub, start, end, iters) -> bool:
         if not ack:
             return False
     return True
-
