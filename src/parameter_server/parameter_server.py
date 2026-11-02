@@ -1,7 +1,9 @@
+
 import grpc
 import parameter_server_pb2
 import parameter_server_pb2_grpc
 import storage
+import threading
 from concurrent import futures
 from custom_rule import Custom_rule
 
@@ -9,6 +11,9 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
     def __init__(self, storage, custom_rule):
         self.storage = storage
         self.custom_rule = custom_rule
+        self.submitted = set() # handles of every task submitted so far
+        self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
+        self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
 
     def Push(self, request, context):
         the_gradients = []
@@ -37,7 +42,7 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
                 results = self.storage.getrangeofKeys([request.range.start, request.range.end])
             else:
                 results = self.storage.getValueKeys(request.keys)
-        
+
             the_vector = []
             for result in results:
                 the_vector.append(parameter_server_pb2.Vector(values=result))
@@ -53,11 +58,66 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         else:
             return parameter_server_pb2.CustomResponse(success=False)
         return parameter_server_pb2.CustomResponse(success=True)
-    
+
+    def SubmitTask(self, request, context):
+
+        with self.handles_cond:
+
+            # reject handles that were already submitted
+            if request.handle in self.submitted:
+                return parameter_server_pb2.TaskResponse(success = False)
+
+            # reject dependencies on handles not submitted yet
+            if any(d not in self.submitted for d in request.depends_on):
+                return parameter_server_pb2.TaskResponse(success = False)
+
+            # otherwise accept new task
+            self.submitted.add(request.handle)
+
+        # run task in the background so SubmitTask returns immediately, allowing
+        # workers to send dependent tasks straight away
+        threading.Thread(target=self._run_task, args=(request,), daemon=True).start()
+        return parameter_server_pb2.TaskResponse(success = True)
+
+    def _run_task(self, request):
+        with self.handles_cond:
+            # make task sleep until all its dependencies are complete
+            self.handles_cond.wait_for(
+                lambda: all(d in self.completed for d in request.depends_on)
+            )
+
+            # if a dependency failed, skip this task and record it as failed as well
+            if not all(self.completed[d] for d in request.depends_on):
+                self.completed[request.handle] = False
+                self.handles_cond.notify_all()
+                return
+
+        succeeded = False
+        try:
+            # execute the requested task
+            if request.WhichOneof("op") == "push":
+                self.Push(request.push, None)
+            else:
+                self.Pull(request.pull, None)
+            succeeded = True
+        finally:
+            # record task outcome and wake any tasks waiting on this one
+            with self.handles_cond:
+                self.completed[request.handle] = succeeded
+                self.handles_cond.notify_all()
+
+    def WaitTask(self, request, context):
+        with self.handles_cond:
+            # reject unknown handles (they would block forever)
+            if request.handle not in self.submitted:
+                return parameter_server_pb2.TaskResponse(success = False)
+            # block until the task has finished
+            self.handles_cond.wait_for(lambda: request.handle in self.completed)
+            return parameter_server_pb2.TaskResponse(success = self.completed[request.handle])
 
 def serve():
     storage_instance = storage.Storage({10: [13.50, 15.0]}, 2, 0.1)
-    the_Custom_rule = Custom_rule(storage_instance) 
+    the_Custom_rule = Custom_rule(storage_instance)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
     parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(ParameterServerServicer(storage_instance, the_Custom_rule), server)
     server.add_insecure_port('[::]:8000')
