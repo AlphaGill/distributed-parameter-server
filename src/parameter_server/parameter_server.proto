@@ -3,6 +3,7 @@ syntax = "proto3";
 service ParameterServer{
     rpc Pull (PullRequest) returns (PullResponse);
     rpc Push (PushRequest) returns (PushResponse);
+    rpc RegisterRule (CustomRequest) returns (CustomResponse);
 }
 
 message Range {
@@ -30,5 +31,13 @@ message PushRequest {
 }
 
 message PushResponse{
+    bool success = 1;
+}
+
+message CustomRequest{
+    string rule = 1;
+}
+
+message CustomResponse{
     bool success = 1;
 }
