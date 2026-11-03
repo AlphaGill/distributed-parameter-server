@@ -1,5 +1,10 @@
+import grpc
 import server_manager_pb2
 import threading
+
+# True if an RPC failed because the server does not own all the requested keys
+def is_not_owner(error):
+    return error.code() == grpc.StatusCode.FAILED_PRECONDITION and error.details() == "NOT_OWNER"
 
 # A client's local copy of the ownership map
 class MapCache:
