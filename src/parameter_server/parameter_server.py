@@ -1,4 +1,3 @@
-
 import grpc
 import parameter_server_pb2
 import parameter_server_pb2_grpc
@@ -9,14 +8,31 @@ from custom_rule import Custom_rule
 import sys
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
-    def __init__(self, storage, custom_rule):
+    def __init__(self, storage, custom_rule, owned_range=None):
         self.storage = storage
         self.custom_rule = custom_rule
+        self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
         self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
 
+    # Reject a request that touches keys outside this server's range with
+    # the NOT_OWNER error
+    def check_owner(self, request, context):
+        if self.owned_range is None or context is None:
+            return
+        start, end = self.owned_range
+        if request.HasField("range"):
+            owned = start <= request.range.start and request.range.end <= end
+        else:
+            owned = all(start <= key < end for key in request.keys)
+        if not owned:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "NOT_OWNER")
+
     def Push(self, request, context):
+
+        self.check_owner(request, context)
+
         the_gradients = []
         for vector in request.gradients:
             the_gradients.append([list(vector.values)])
@@ -38,6 +54,9 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         return parameter_server_pb2.PushResponse(success=True)
 
     def Pull(self, request, context):
+
+        self.check_owner(request, context)
+
         with self.storage.lock:
             if request.HasField("range"):
                 results = self.storage.getrangeofKeys([request.range.start, request.range.end])
@@ -61,6 +80,10 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         return parameter_server_pb2.CustomResponse(success=True)
 
     def SubmitTask(self, request, context):
+
+        # reject tasks whose keys this server does not own
+        operation = request.push if request.WhichOneof("op") == "push" else request.pull
+        self.check_owner(operation, context)
 
         with self.handles_cond:
 
@@ -116,15 +139,20 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             self.handles_cond.wait_for(lambda: request.handle in self.completed)
             return parameter_server_pb2.TaskResponse(success = self.completed[request.handle])
 
-def serve():
+def serve(owned_range=None, port=8000):
     storage_instance = storage.Storage({10: [13.50, 15.0], 20: [10, 10]}, 2, 0.1)
     the_Custom_rule = Custom_rule(storage_instance)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
-    parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(ParameterServerServicer(storage_instance, the_Custom_rule), server)
-    port = int(sys.argv[1])
+    parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(
+        ParameterServerServicer(storage_instance, the_Custom_rule, owned_range),
+        server
+    )
     server.add_insecure_port(f'[::]:{port}')
     server.start()
     server.wait_for_termination()
 
 if __name__ == "__main__":
-    serve()
+    port = int(sys.argv[1])
+    start = int(sys.argv[2])
+    end = int(sys.argv[3])
+    serve(owned_range=(start, end), port=port)
