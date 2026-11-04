@@ -69,7 +69,7 @@ class ServerManagerServicer(server_manager_pb2_grpc.ServerManagerServicer):
         return server_manager_pb2.OwnershipMap(version=version, stale=True, entries=entries)
 
 def serve():
-    manager = ServerManager([0,1,2], 1000) # placeholder: 3 servers over keys 0-999 (change later when we introduce elasticity)
+    manager = ServerManager([0,1,2], 1000000) # placeholder: 3 servers over keys 0-999 (change later when we introduce elasticity)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
 
     server_manager_pb2_grpc.add_ServerManagerServicer_to_server(ServerManagerServicer(manager), server) 
