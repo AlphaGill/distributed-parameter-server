@@ -4,11 +4,19 @@ class Task:
         self.future = future
 
     def wait(self, timeInMs=None):
-        if timeInMs is None:
-            return self.future.result()
-        else:
-            timeInSec = timeInMs / 1000
-            return self.future.result(timeInSec)
+        list_future = []
+        for future in self.future:
+            if timeInMs is None:
+                result = future.result()
+            else:
+                timeInSec = timeInMs / 1000
+                result = future.result(timeInSec)
+            list_future.extend(result.values)
+
+        return list_future
         
     def done(self):
-        return self.future.done()
+        for future in self.future:
+            if not future.done():
+                return False
+        return True

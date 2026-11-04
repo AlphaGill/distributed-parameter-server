@@ -6,6 +6,7 @@ import storage
 import threading
 from concurrent import futures
 from custom_rule import Custom_rule
+import sys
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
     def __init__(self, storage, custom_rule):
@@ -116,11 +117,12 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             return parameter_server_pb2.TaskResponse(success = self.completed[request.handle])
 
 def serve():
-    storage_instance = storage.Storage({10: [13.50, 15.0]}, 2, 0.1)
+    storage_instance = storage.Storage({10: [13.50, 15.0], 20: [10, 10]}, 2, 0.1)
     the_Custom_rule = Custom_rule(storage_instance)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
     parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(ParameterServerServicer(storage_instance, the_Custom_rule), server)
-    server.add_insecure_port('[::]:8000')
+    port = int(sys.argv[1])
+    server.add_insecure_port(f'[::]:{port}')
     server.start()
     server.wait_for_termination()
 
