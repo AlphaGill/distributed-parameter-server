@@ -11,7 +11,7 @@ import time
 import grpc
 
 import parameter_server_pb2_grpc as pb_grpc
-import worker
+from worker_manager import WorkerManager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -175,6 +175,20 @@ class Cluster:
         with self.lock:
             return f"localhost:{self.servers[sid]['port']}"
 
+    def connect(self, worker_id):
+        # Stub from a worker to the first live server, with link faults applied.
+        # Passed to WorkerManager(connect=...); called again after a failed RPC,
+        # so workers fail over to another server after kill_server.
+        # TODO Part C: route by the ownership map instead of the first live server.
+        try:
+            sid = self.alive_servers()[0]
+            address = self.address(sid)
+        except (IndexError, KeyError):
+            raise InjectedFault("no live server")
+        channel = grpc.intercept_channel(grpc.insecure_channel(address),
+                                         FaultInterceptor(self.links, worker_id, sid))
+        return pb_grpc.ParameterServerStub(channel)
+
     def ownership_map(self):
         # TODO Part C: the manager's real map. For now the first live server owns every key.
         alive = self.alive_servers()
@@ -189,90 +203,6 @@ class Cluster:
             if sid not in self.servers:
                 raise KeyError(f"no live server {sid}")
             return self.servers.pop(sid)
-
-
-### Emulated workers ###
-
-class WorkerGroup:
-    """Runs emulated workers as threads so they can be killed and added mid-run."""
-
-    def __init__(self, cluster, start, end, iterations, compute_s=0.0, retry_delay_s=0.05):
-        self.cluster = cluster
-        self.compute_s = compute_s  # simulated compute time per iteration (B2 will make this lognormal)
-        self.start_key = start
-        self.end_key = end
-        self.iterations = iterations
-        self.retry_delay_s = retry_delay_s
-        self.workers = {}  # id -> state dict
-        self.next_id = 0
-        self.lock = threading.Lock()
-
-    def add_worker(self):
-        with self.lock:
-            wid = f"w{self.next_id}"
-            self.next_id += 1
-            state = {"iteration": 0, "retries": 0, "killed": False, "done": False,
-                     "stop": threading.Event()}
-            self.workers[wid] = state
-        state["thread"] = threading.Thread(target=self._run, args=(wid, state), daemon=True)
-        state["thread"].start()
-        return wid
-
-    def kill_worker(self, wid):
-        with self.lock:
-            if wid not in self.workers or self.workers[wid]["killed"]:
-                raise KeyError(f"no live worker {wid}")
-            self.workers[wid]["killed"] = True
-            self.workers[wid]["stop"].set()
-
-    def slowest_iteration(self):
-        # iteration of the slowest live worker; killed workers are ignored
-        with self.lock:
-            live = [s["iteration"] for s in self.workers.values() if not s["killed"]]
-        return min(live) if live else None
-
-    def all_finished(self):
-        with self.lock:
-            return all(s["done"] or s["killed"] for s in self.workers.values())
-
-    def join(self, timeout=None):
-        for state in list(self.workers.values()):
-            state["thread"].join(timeout)
-
-    def _stub(self, wid, sid):
-        # each worker gets its own channel so link faults can be applied per (worker, server) pair
-        channel = grpc.insecure_channel(self.cluster.address(sid))
-        channel = grpc.intercept_channel(channel, FaultInterceptor(self.cluster.links, wid, sid))
-        return pb_grpc.ParameterServerStub(channel)
-
-    def _run(self, wid, state):
-        stop = state["stop"]
-        stubs = {}
-        for _ in range(self.iterations):
-            while not stop.is_set():
-                alive = self.cluster.alive_servers()
-                if not alive:
-                    time.sleep(self.retry_delay_s)
-                    continue
-                sid = alive[0]
-                stub = stubs.setdefault(sid, self._stub(wid, sid))
-                try:
-                    weights = worker.pull(stub, self.start_key, self.end_key)
-                    time.sleep(self.compute_s)
-                    grads = worker.compute(weights)
-                    if stop.is_set():
-                        return  # killed mid-iteration: the push is never sent
-                    worker.push(stub, self.start_key, self.end_key, grads)
-                    break
-                except grpc.RpcError:
-                    # server killed, message dropped or link partitioned: retry the iteration
-                    state["retries"] += 1
-                    stubs.pop(sid, None)
-                    time.sleep(self.retry_delay_s)
-            if stop.is_set():
-                return
-            state["iteration"] += 1
-        state["done"] = True
 
 
 ### Scenario engine ###
@@ -400,16 +330,16 @@ def load_scenario(path):
     return config.get("scenario", [])
 
 
-def run(events, servers=1, workers=2, keys=(0, 4), iterations=50, compute_s=0.02, seed=0,
+def run(events, servers=1, workers=2, param_count=4, iterations=50, compute_s=0.02, seed=0,
         events_csv=None, timeout_s=60):
     """Start a cluster and workers, play the scenario, and return the event records."""
     cluster = Cluster(LinkTable(seed))
-    group = WorkerGroup(cluster, keys[0], keys[1], iterations, compute_s)
+    group = WorkerManager(None, workers, param_count, "dense", connect=cluster.connect,
+                          compute_s=compute_s, max_retries=None)
     engine = ScenarioEngine(events, cluster, group)
     try:
         cluster.start(servers)
-        for _ in range(workers):
-            group.add_worker()
+        group.start(iterations)
         engine.start()
         deadline = time.monotonic() + timeout_s
         # events still pending when the workers finish are never fired

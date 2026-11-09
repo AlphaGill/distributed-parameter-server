@@ -12,6 +12,7 @@ import unittest
 import grpc
 
 import scenario
+from worker_manager import WorkerManager
 
 
 ### Fakes so engine logic can be tested without starting processes ###
@@ -188,12 +189,12 @@ class LiveClusterTests(unittest.TestCase):
             {"at": {"iteration": 10}, "action": "add_worker"},
         ]
         cluster = scenario.Cluster(scenario.LinkTable(seed=0), base_port=8700)
-        group = scenario.WorkerGroup(cluster, 0, 4, iterations=60, compute_s=0.05)
+        group = WorkerManager(None, 2, 4, "dense", connect=cluster.connect,
+                              compute_s=0.05, max_retries=None)
         engine = scenario.ScenarioEngine(events, cluster, group)
         try:
             cluster.start(1)
-            group.add_worker()
-            group.add_worker()
+            group.start(60)
             engine.start()
             deadline = time.monotonic() + 60
             while not group.all_finished() and time.monotonic() < deadline:
@@ -210,7 +211,7 @@ class LiveClusterTests(unittest.TestCase):
         self.assertTrue(group.workers["w1"]["killed"])
         self.assertLess(group.workers["w1"]["iteration"], 60)  # killed worker stopped early
         for wid in ("w0", "w2"):                                # survivors finished
-            self.assertTrue(group.workers[wid]["done"], wid)
+            self.assertTrue(group.workers[wid]["ok"], wid)
         self.assertGreater(group.workers["w0"]["retries"], 0)  # drops/kill forced retries
 
     def test_remove_server_is_graceful(self):
