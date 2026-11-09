@@ -3,6 +3,8 @@ import parameter_server_pb2
 import parameter_server_pb2_grpc
 import storage
 import threading
+import signal
+import sys
 from concurrent import futures
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
@@ -89,13 +91,21 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             self.handles_cond.wait_for(lambda: request.handle in self.completed)
             return parameter_server_pb2.TaskResponse(success = self.completed[request.handle])
 
-def serve():
+def serve(port=8000):
     storage_instance = storage.Storage({}, 2, 0.1)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
     parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(ParameterServerServicer(storage_instance), server)
-    server.add_insecure_port('[::]:8000')
+    server.add_insecure_port(f'[::]:{port}')
     server.start()
+
+    # SIGTERM = graceful leave (remove_server): finish in-flight RPCs, then exit.
+    # SIGKILL (kill_server) cannot be caught, so that stays abrupt.
+    def _graceful_stop(signum, frame):
+        server.stop(grace=2)
+    signal.signal(signal.SIGTERM, _graceful_stop)
+
     server.wait_for_termination()
 
 if __name__ == "__main__":
-    serve()
+    # optional port argument so the scenario engine can run several servers
+    serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8000)
