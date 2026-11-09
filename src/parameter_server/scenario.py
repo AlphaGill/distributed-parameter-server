@@ -1,32 +1,3 @@
-"""
-B4: fault and elasticity injection (coursework Section 5.6).
-
-Pieces:
-  LinkTable      - shared delay / drop / partition state for links between nodes
-  FaultInterceptor - gRPC client interceptor that applies the LinkTable to every RPC
-  Cluster        - adapter from Section 5.2: start / kill / add / remove server processes
-  WorkerGroup    - emulated workers (threads) that can be killed or added mid-run
-  ScenarioEngine - fires scripted events by wall-clock time or slowest-worker iteration
-                   and records them for events.csv
-
-Node ids are strings: servers "s0", "s1", ... and workers "w0", "w1", ...
-A bare integer target in a scenario (e.g. `target: 2`) is read as s2 / w2.
-
-Scenario events use the Section 5.3 config shape, e.g.
-    {"at": {"time_s": 20}, "action": "add_server"}
-    {"at": {"iteration": 100}, "action": "kill_server", "target": 2}
-    {"at": {"time_s": 5}, "action": "delay_link", "a": "w0", "b": "s0", "ms": 50, "jitter_ms": 10}
-    {"at": {"time_s": 5}, "action": "drop_link", "a": "w0", "b": "s0", "p": 0.1}
-    {"at": {"time_s": 5}, "action": "partition", "groups": [["w0"], ["s0"]], "duration_s": 2}
-
-Limitations until later parts exist:
-  - Until Part C there is no partitioning, so workers talk to the first live server.
-    After kill_server they fail over to the next live server, which has its own weights.
-  - remove_server stops the process gracefully (SIGTERM), but the range hand-over is Part E.
-  - Drops happen before the request is sent, so a dropped push is never applied.
-    Dropping the reply instead (applied but not acked) is the harder case for Part F.
-"""
-
 import csv
 import json
 import os
