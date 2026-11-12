@@ -25,16 +25,19 @@ message PullRequest {
 
 message PullResponse {
     repeated Vector values = 1;
+    map<uint32, uint64> clock = 2; // vector clock of the pulled keys: worker id -> number of updates
 }
 
 message PushRequest {
     repeated int64 keys = 1;
     repeated Vector gradients = 2;
     Range range = 3;
+    uint32 worker_id = 4; // which worker is pushing
 }
 
 message PushResponse{
     bool success = 1;
+    map<uint32, uint64> clock = 2; // vector clock of the pushed keys after this update
 }
 
 message CustomRequest{

@@ -6,12 +6,14 @@ import threading
 from concurrent import futures
 from custom_rule import Custom_rule
 import sys
+from range_clocks import RangeClocks, min_clock
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
     def __init__(self, storage, custom_rule, owned_range=None):
         self.storage = storage
         self.custom_rule = custom_rule
         self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
+        self.clocks = RangeClocks(*(owned_range or (0, 2**63 - 1))) # vector clocks, starting as one clock for the whole partition
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
         self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
@@ -29,6 +31,13 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         if not owned:
             context.abort(grpc.StatusCode.FAILED_PRECONDITION, "NOT_OWNER")
 
+
+    # The (start, end) key spans a request touches: its range, or one span per key
+    def spans(self, request):
+        if request.HasField("range"):
+            return [(request.range.start, request.range.end)]
+        return [(key, key + 1) for key in request.keys]
+    
     def Push(self, request, context):
 
         self.check_owner(request, context)
@@ -51,7 +60,10 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             if length != len(the_gradients):
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Gradient and key length mismatch")
             result = self.storage.multi_key_update(request.keys, the_gradients)
-        return parameter_server_pb2.PushResponse(success=True)
+        
+        # record this push in the vector clocks and send the resulting clock back
+        clock = min_clock([self.clocks.update(request.worker_id, start, end) for start, end in self.spans(request)])
+        return parameter_server_pb2.PushResponse(success=True, clock=clock)
 
     def Pull(self, request, context):
 
@@ -66,7 +78,10 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             the_vector = []
             for result in results:
                 the_vector.append(parameter_server_pb2.Vector(values=result))
-            return parameter_server_pb2.PullResponse(values=the_vector)
+            
+            # attach the current vector clock of the pulled keys
+            clock = min_clock([self.clocks.clock_for(start, end) for start, end in self.spans(request)])
+            return parameter_server_pb2.PullResponse(values=the_vector, clock=clock)
 
     def RegisterRule(self, request, context):
         if request.rule == "sgd":

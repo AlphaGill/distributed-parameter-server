@@ -20,7 +20,7 @@ WIDTH = 2
 # Create a fresh servicer and storage
 def make_servicer(initial = None):
     store = storage.Storage(dict(initial or {}), WIDTH, LEARNING_RATE)
-    return parameter_server.ParameterServerServicer(store), store
+    return parameter_server.ParameterServerServicer(store, None), store
 
 # Push gradients for specific keys
 def push_keys(keys, grads):
