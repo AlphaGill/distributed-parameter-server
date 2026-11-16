@@ -64,29 +64,3 @@ class Storage:
             total_list.append(self.sgd(i, listofGradients[count]))
             count += 1
         return total_list
-    
-testStorage = {
-    10: [13.0, 15.0],
-    20: [25.5, 30.0],
-    30: [42.0, 18.5],
-    40: [10.2, 55.7],
-    50: [99.9, 12.3]
-}
-
-
-
-myStorage = Storage(testStorage, 2, 0.1)
-
- #print(myStorage.getValueKeys([10, 20,30]))
-#print("")
-#print(myStorage.getrangeofKeys([10,40]))
-
-
-print(myStorage.range_update(
-    [10, 13],
-    [
-        [[2.0, 4.0]],  
-        [[3.0, 5.0]],  
-        [[1.0, 2.0]]   
-    ]
-))
