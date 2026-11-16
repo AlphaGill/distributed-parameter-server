@@ -8,8 +8,27 @@
 
 ## 2. Run the workers (terminal 2)
 
-**B1 worker loop:** Default is 1 worker, 0-3 keys, 3 iterations. You can change with `--start_key`, `--end_key` and `--iters`:
+`run_workers.py` runs B1 and B3. Each round, every worker pulls the weights, computes the
+gradient `g = w − w*` (`w*` is a hidden target from `oracle.py`), and pushes it. After each round
+the script measures the distance to the target and compares it with the formula
+`|1 − lr·m|^t × starting distance` (lr = 0.1, m = number of workers).
+
+**B1: one worker** (distance shrinks ×0.9 each round):
 
 ```bash
-.venv/bin/python src/partB/run_workers.py
+.venv/bin/python src/partB/run_workers.py --workers 1
 ```
+
+**B3: several workers checked against the formula:**
+
+```bash
+.venv/bin/python src/partB/run_workers.py --workers 5    
+.venv/bin/python src/partB/run_workers.py --workers 10  
+.venv/bin/python src/partB/run_workers.py --workers 25   
+```
+
+
+## Dead code (maybe run by B2 B4 B5?)
+
+- `worker.run_worker` and `worker.compute` in `worker.py`
+
