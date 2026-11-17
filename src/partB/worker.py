@@ -1,4 +1,20 @@
+import sys
+
+import grpc
+
 import parameter_server_pb2 as pb
+import parameter_server_pb2_grpc
+
+# connect to the server; exits with a clear message if it isn't running
+# returns (channel, stub): close the channel when done, use the stub for pull/push
+def connect(addr):
+    channel = grpc.insecure_channel(addr)
+    try:
+        grpc.channel_ready_future(channel).result(timeout=3)
+    except grpc.FutureTimeoutError:
+        channel.close()
+        sys.exit(f"no parameter server at {addr}; start it with: python src/parameter_server/parameter_server.py")
+    return channel, parameter_server_pb2_grpc.ParameterServerStub(channel)
 
 # ask the server for the weights in [start, end)
 def pull(stub, start, end) -> list[list[float]]:
