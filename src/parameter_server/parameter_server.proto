@@ -21,6 +21,7 @@ message Vector {
 message PullRequest {
     repeated int64 keys = 1;
     Range range = 2;
+    uint64 key_sig = 3; // signature of the key list for key caching - keys may be left empty once the server has seen this signature
 }
 
 message PullResponse {
@@ -33,6 +34,8 @@ message PushRequest {
     repeated Vector gradients = 2;
     Range range = 3;
     uint32 worker_id = 4; // which worker is pushing
+    uint64 key_sig = 5; // signature of the key list for key caching - keys may be left empty once the server has seen this signature
+    bytes packed_gradients = 6; // compressed gradients for value compression (sent instead of the gradients field)
 }
 
 message PushResponse{

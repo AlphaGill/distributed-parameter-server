@@ -7,6 +7,7 @@ from concurrent import futures
 from custom_rule import Custom_rule
 import sys
 from range_clocks import RangeClocks, min_clock
+import communication
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
     def __init__(self, storage, custom_rule, owned_range=None):
@@ -14,6 +15,7 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         self.custom_rule = custom_rule
         self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
         self.clocks = RangeClocks(*(owned_range or (0, 2**63 - 1))) # vector clocks, starting as one clock for the whole partition
+        self.key_cache = {} # Cached key lists, maps signature to keys lists
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
         self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
@@ -37,10 +39,34 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         if request.HasField("range"):
             return [(request.range.start, request.range.end)]
         return [(key, key + 1) for key in request.keys]
+
+
+    # Caches new key lists and their signatures, or refills empty key lists 
+    # from the server's cache if only the the signature is sent.
+    def restore_keys(self, request, context):
+        if request.key_sig == 0:
+            return
+        if request.keys:
+            # first time we see this key list, so cache it
+            self.key_cache[request.key_sig] = list(request.keys)
+        elif request.key_sig in self.key_cache:
+            # key list is already in cache
+            request.keys.extend(self.key_cache[request.key_sig])
+        else:
+            # Signature is unknown and no key list included - reject request so
+            # worker resends it with the full key list.
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "UNKNOWN_KEYS")
     
     def Push(self, request, context):
 
+        self.restore_keys(request, context)
         self.check_owner(request, context)
+
+
+        # unpack gradients that were sent compressed
+        if request.packed_gradients:
+            for row in communication.unpack_gradients(request.packed_gradients, self.storage.width):
+                request.gradients.add(values=row)
 
         the_gradients = []
         for vector in request.gradients:
@@ -67,6 +93,7 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
 
     def Pull(self, request, context):
 
+        self.restore_keys(request, context)
         self.check_owner(request, context)
 
         with self.storage.lock:
@@ -98,6 +125,7 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
 
         # reject tasks whose keys this server does not own
         operation = request.push if request.WhichOneof("op") == "push" else request.pull
+        self.restore_keys(operation, context)
         self.check_owner(operation, context)
 
         with self.handles_cond:
