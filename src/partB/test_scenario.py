@@ -1,6 +1,6 @@
 """
 Tests for the B4 scenario engine; run from the the_parameter_server folder with:
-python -m unittest discover -s src/parameter_server -p "test_*.py" -v
+python -m unittest discover -s src/partB -p "test_*.py" -v
 """
 
 import csv
@@ -8,8 +8,12 @@ import os
 import tempfile
 import time
 import unittest
+import sys
+from pathlib import Path
 
 import grpc
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "parameter_server"))
 
 import scenario
 from worker_manager import WorkerManager

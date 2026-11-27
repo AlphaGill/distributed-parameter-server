@@ -10,10 +10,13 @@ import time
 
 import grpc
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+# parameter server code lives in src/parameter_server (same pattern as run_workers.py)
+SERVER_DIR = os.path.join(os.path.dirname(HERE), "parameter_server")
+sys.path.insert(0, SERVER_DIR)
+
 import parameter_server_pb2_grpc as pb_grpc
 from worker_manager import WorkerManager
-
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def node_id(target, prefix):
@@ -132,8 +135,8 @@ class Cluster:
             port = self.base_port + self.next_id
             self.next_id += 1
         proc = subprocess.Popen(
-            [sys.executable, os.path.join(HERE, "parameter_server.py"), str(port)],
-            cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [sys.executable, os.path.join(SERVER_DIR, "parameter_server.py"), str(port)],
+            cwd=SERVER_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         # block until the server accepts connections, so "joins under load" is real
         with grpc.insecure_channel(f"localhost:{port}") as channel:
