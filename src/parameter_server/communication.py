@@ -1,5 +1,7 @@
-# Worker-side code for optimisations D1-D3
+# Worker-side code for the Part D optimisations: key caching, value compression, batching,
+# filtering and request pipelining
 
+import collections
 import hashlib
 import struct
 import zlib
@@ -102,3 +104,55 @@ class PushBatcher:
         if self.keys:
             self.stub.Push(make_push(self.grads, keys=self.keys, worker_id=self.worker_id))
             self.keys, self.grads = [], []
+
+### Filtering ###
+
+# Only sends keys whose gradient is bigger than threshold
+# A gradient that is too small is not thrown away: it is added to that key's "residual" and
+# sent later, once the running total passes the threshold.
+class GradientFilter:
+    def __init__(self, threshold):
+        self.threshold = threshold
+        self.residual = {} # key -> gradient that has not been sent yet
+
+    # returns (keys, grads) to send, which may be fewer than were given
+    def filter(self, keys, grads):
+        send_keys, send_grads = [], []
+        for key, grad in zip(keys, grads):
+            unsent = self.residual.pop(key, [0.0] * len(grad))
+            total = [g + u for g, u in zip(grad, unsent)]
+            if max(abs(value) for value in total) > self.threshold:
+                send_keys.append(key)
+                send_grads.append(total)
+            else:
+                self.residual[key] = total # too small: keep it for next time
+        return send_keys, send_grads
+
+    # returns (keys, grads) of every residual still waiting, so nothing is lost at the end
+    def flush(self):
+        keys, grads = list(self.residual), list(self.residual.values())
+        self.residual.clear()
+        return keys, grads
+
+### Request pipelining ###
+
+# Keeps up to `depth` requests in flight instead of waiting for each reply before sending the next.
+# `send` must start a request without waiting and return a future
+# Once `depth` requests are waiting for a reply, submit() first waits for the oldest one.
+class Pipeline:
+    def __init__(self, send, depth):
+        self.send = send
+        self.depth = depth
+        self.in_flight = collections.deque() # futures of requests still waiting for a reply
+
+    def submit(self, request):
+        if len(self.in_flight) >= self.depth:
+            self.in_flight.popleft().result()
+        future = self.send(request)
+        self.in_flight.append(future)
+        return future
+
+    # wait for every request still in flight
+    def drain(self):
+        while self.in_flight:
+            self.in_flight.popleft().result()

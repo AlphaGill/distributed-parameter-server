@@ -1,5 +1,6 @@
 """
-Task D1-D3 experiments: bytes sent and latency for key caching, value compression and batching.
+Part D experiments: bytes sent and latency for key caching, value compression, batching,
+filtering and request pipelining.
 Run from the the_parameter_server folder with: python src/parameter_server/comm_experiment.py
 """
 
@@ -43,7 +44,14 @@ class MeteredStub:
 
     def Pull(self, request):
         return self.call(self.stub.Pull, request)
-
+    
+    # Push without waiting for the reply (for pipelining): returns a future.
+    # Only bytes sent are counted, since the reply arrives later.
+    def push_future(self, request):
+        self.bytes_out += request.ByteSize()
+        self.calls += 1
+        return self.stub.Push.future(request)
+    
 # Run workload(stub) to get (bytes out, calls, seconds, final weights)
 def run(workload):
     store = storage.Storage({}, WIDTH, 0.1)
@@ -115,3 +123,63 @@ def unbatched(stub):
 baseline = run(unbatched)
 for size in (10, 50, 200):
     report(f"batching, {size} pushes per message", baseline, run(batching(size)))
+    
+# 4. Filtering: each round a worker pulls FILTER_KEYS keys and pushes g = w - target (so the weights move
+# towards a target). The filter only pushes keys whose gradient is above the threshold.
+FILTER_KEYS = 200
+FILTER_ROUNDS = 30
+filter_keys = list(range(FILTER_KEYS))
+target = [[random.uniform(-1, 1) for _ in range(WIDTH)] for _ in filter_keys]
+
+# distance between the final weights and the target (shows how filtering affects convergence)
+def distance_to_target(weights):
+    total = 0.0
+    for key, goal in zip(filter_keys, target):
+        for w, t in zip(weights.get(key, [0.0] * WIDTH), goal):
+            total += (w - t) ** 2
+    return total ** 0.5
+
+def filtering(threshold):
+    def workload(stub):
+        gradient_filter = communication.GradientFilter(threshold) if threshold is not None else None
+        for _ in range(FILTER_ROUNDS):
+            response = stub.Pull(communication.make_pull(filter_keys))
+            grads = [[w - t for w, t in zip(vector.values, goal)] for vector, goal in zip(response.values, target)]
+            keys = filter_keys
+            if gradient_filter is not None:
+                keys, grads = gradient_filter.filter(keys, grads)
+            if keys: # nothing to push if every gradient was filtered out
+                stub.Push(communication.make_push(grads, keys=keys))
+        if gradient_filter is not None:
+            keys, grads = gradient_filter.flush()
+            if keys:
+                stub.Push(communication.make_push(grads, keys=keys))
+    return workload
+
+baseline = run(filtering(None))
+for threshold in (0.01, 0.05, 0.1):
+    optimised = run(filtering(threshold))
+    report(f"filtering, threshold {threshold} ({FILTER_ROUNDS} rounds of {FILTER_KEYS} keys)", baseline, optimised)
+    print(f"  distance to target: baseline {distance_to_target(baseline[3]):.4f}, filtered {distance_to_target(optimised[3]):.4f}")
+
+# 5. Request pipelining: PIPELINE_PUSHES pushes to a server that takes NETWORK_DELAY_MS per push.
+# Baseline waits for each reply; pipelined keeps up to `depth` pushes in flight. Bytes are the same,
+# so the saving shows up in time.
+PIPELINE_PUSHES = 200
+pipeline_grads = [[0.01, 0.02] for _ in range(10)]
+
+def unpipelined(stub):
+    for _ in range(PIPELINE_PUSHES):
+        stub.Push(communication.make_push(pipeline_grads, key_range=(0, 10)))
+
+def pipelining(depth):
+    def workload(stub):
+        pipeline = communication.Pipeline(stub.push_future, depth)
+        for _ in range(PIPELINE_PUSHES):
+            pipeline.submit(communication.make_push(pipeline_grads, key_range=(0, 10)))
+        pipeline.drain()
+    return workload
+
+baseline = run(unpipelined)
+for depth in (2, 4, 8, 16):
+    report(f"request pipelining, {depth} pushes in flight", baseline, run(pipelining(depth)))
