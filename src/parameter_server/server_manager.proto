@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+service ServerManager {
+    rpc GetOwnershipMap (MapRequest) returns (OwnershipMap);
+}
+
+message MapRequest {
+    int64 known_version = 1; // version the client has cached (0 if it has none)
+}
+
+message OwnershipEntry {
+    int64 server_id = 1;
+    int64 start = 2; // (inclusive - first key the server owns)
+    int64 end = 3; // (exclusive - one past the last key it owns)
+}
+
+message OwnershipMap {
+    int64 version = 1; // current version of the map
+    bool stale = 2; // true if the client's known_version was out of date
+    repeated OwnershipEntry entries = 3; // the new map (empty when stale is false)
+}

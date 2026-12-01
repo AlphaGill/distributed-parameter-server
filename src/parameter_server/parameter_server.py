@@ -4,43 +4,93 @@ import parameter_server_pb2_grpc
 import storage
 import threading
 from concurrent import futures
+from custom_rule import Custom_rule
+import sys
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
-    def __init__(self, storage):
+    def __init__(self, storage, custom_rule, owned_range=None):
         self.storage = storage
+        self.custom_rule = custom_rule
+        self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
         self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
 
+    # Reject a request that touches keys outside this server's range with
+    # the NOT_OWNER error
+    def check_owner(self, request, context):
+        if self.owned_range is None or context is None:
+            return
+        start, end = self.owned_range
+        if request.HasField("range"):
+            owned = start <= request.range.start and request.range.end <= end
+        else:
+            owned = all(start <= key < end for key in request.keys)
+        if not owned:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "NOT_OWNER")
+
     def Push(self, request, context):
+
+        self.check_owner(request, context)
+
         the_gradients = []
         for vector in request.gradients:
             the_gradients.append([list(vector.values)])
+
+        for gradient in the_gradients:
+            if len(gradient[0]) != self.storage.width:
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"Each gradient length needs to be length {self.storage.width}")
+
         if request.HasField("range"):
+            length = request.range.end - request.range.start
+            if length != len(the_gradients):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Gradient and range length mismatch")
             result = self.storage.range_update([request.range.start, request.range.end], the_gradients)
         else:
+            length = len(request.keys)
+            if length != len(the_gradients):
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Gradient and key length mismatch")
             result = self.storage.multi_key_update(request.keys, the_gradients)
         return parameter_server_pb2.PushResponse(success=True)
 
     def Pull(self, request, context):
-        if request.HasField("range"):
-            results = self.storage.getrangeofKeys([request.range.start, request.range.end])
+
+        self.check_owner(request, context)
+
+        with self.storage.lock:
+            if request.HasField("range"):
+                results = self.storage.getrangeofKeys([request.range.start, request.range.end])
+            else:
+                results = self.storage.getValueKeys(request.keys)
+
+            the_vector = []
+            for result in results:
+                the_vector.append(parameter_server_pb2.Vector(values=result))
+            return parameter_server_pb2.PullResponse(values=the_vector)
+
+    def RegisterRule(self, request, context):
+        if request.rule == "sgd":
+            self.storage.rule = None
+        elif request.rule == "add":
+            self.storage.rule = self.custom_rule.add
+        elif request.rule == "multiply":
+            self.storage.rule = self.custom_rule.multiply
         else:
-            results = self.storage.getValueKeys(request.keys)
-        
-        the_vector = []
-        for result in results:
-            the_vector.append(parameter_server_pb2.Vector(values=result))
-        return parameter_server_pb2.PullResponse(values=the_vector)
+            return parameter_server_pb2.CustomResponse(success=False)
+        return parameter_server_pb2.CustomResponse(success=True)
 
     def SubmitTask(self, request, context):
+
+        # reject tasks whose keys this server does not own
+        operation = request.push if request.WhichOneof("op") == "push" else request.pull
+        self.check_owner(operation, context)
 
         with self.handles_cond:
 
             # reject handles that were already submitted
             if request.handle in self.submitted:
                 return parameter_server_pb2.TaskResponse(success = False)
-        
+
             # reject dependencies on handles not submitted yet
             if any(d not in self.submitted for d in request.depends_on):
                 return parameter_server_pb2.TaskResponse(success = False)
@@ -59,12 +109,12 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             self.handles_cond.wait_for(
                 lambda: all(d in self.completed for d in request.depends_on)
             )
-                      
+
             # if a dependency failed, skip this task and record it as failed as well
             if not all(self.completed[d] for d in request.depends_on):
                 self.completed[request.handle] = False
                 self.handles_cond.notify_all()
-                return 
+                return
 
         succeeded = False
         try:
@@ -89,13 +139,20 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             self.handles_cond.wait_for(lambda: request.handle in self.completed)
             return parameter_server_pb2.TaskResponse(success = self.completed[request.handle])
 
-def serve():
-    storage_instance = storage.Storage({}, 2, 0.1)
+def serve(owned_range=None, port=8000):
+    storage_instance = storage.Storage({10: [13.50, 15.0], 20: [10, 10]}, 2, 0.1)
+    the_Custom_rule = Custom_rule(storage_instance)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
-    parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(ParameterServerServicer(storage_instance), server)
-    server.add_insecure_port('[::]:8000')
+    parameter_server_pb2_grpc.add_ParameterServerServicer_to_server(
+        ParameterServerServicer(storage_instance, the_Custom_rule, owned_range),
+        server
+    )
+    server.add_insecure_port(f'[::]:{port}')
     server.start()
     server.wait_for_termination()
 
 if __name__ == "__main__":
-    serve()
+    port = int(sys.argv[1])
+    start = int(sys.argv[2])
+    end = int(sys.argv[3])
+    serve(owned_range=(start, end), port=port)
