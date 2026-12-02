@@ -4,6 +4,7 @@ import time
 import grpc
 
 import worker
+from metered_stub import MeteredStub
 
 
 class WorkerManager:
@@ -20,8 +21,9 @@ class WorkerManager:
     #              (the scenario engine uses this for per-worker links and failover).
     # compute_s:   simulated compute time per iteration
     # max_retries: failed RPCs a worker retries per iteration before giving up (None = forever)
+    # collector:   pass a Collector (B5) to measure every pull and push the workers make
     def __init__(self, stub, count, param_count, mode, delay=False,
-                 connect=None, compute_s=0.0, max_retries=0, retry_delay_s=0.05):
+                 connect=None, compute_s=0.0, max_retries=0, retry_delay_s=0.05, collector=None):
         # Reject invalid sizes early so workers cannot receive an empty parameter space.
         if count <= 0:
             raise ValueError("count must be greater than zero")
@@ -39,6 +41,7 @@ class WorkerManager:
         self.compute_s = compute_s
         self.max_retries = max_retries
         self.retry_delay_s = retry_delay_s
+        self.collector = collector
 
         self.iters = None
         self.workers = {}  # worker id -> state dict
@@ -119,6 +122,9 @@ class WorkerManager:
             start, end = self.key_range()
             stop = state["stop"]
             stub = None
+            # B5: one MeteredStub per worker; on reconnect we swap its inner stub so
+            # its round and retry counts carry on instead of starting again
+            metered = MeteredStub(None, self.collector, worker_id) if self.collector is not None else None
             for _ in range(self.iters):
                 failures = 0
                 while True:
@@ -127,6 +133,9 @@ class WorkerManager:
                     try:
                         if stub is None:
                             stub = self.connect(worker_id)
+                            if metered is not None:
+                                metered.stub = stub
+                                stub = metered
                         weights = worker.pull(stub, start, end)
                         time.sleep(self.compute_s)
                         grads = worker.compute(weights)

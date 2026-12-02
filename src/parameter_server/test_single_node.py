@@ -1,4 +1,4 @@
-""" 
+"""
 Single-node tests for the parameter server (task A4); run from the the_parameter_server folder with:
 python -m unittest discover -s src/parameter_server -p "test_*.py" -v
 """
@@ -35,13 +35,13 @@ def push_range(start, end, grads):
 def pull_values(servicer, request):
     return [list(v.values) for v in servicer.Pull(request, None).values]
 
-# Push task for one key with a fixed gradient and dependencies `deps` 
+# Push task for one key with a fixed gradient and dependencies `deps`
 def task(handle, key, deps=()):
     return pb.TaskRequest(handle = handle, depends_on = list(deps),
                           push = push_keys([key], [[1.0, 1.0]]))
 
 # Run callables on separate threads and release them simultaneously
-# using a barrier so they run concurrently 
+# using a barrier so they run concurrently
 def run_concurrently(jobs):
     barrier = threading.Barrier(len(jobs))
 
@@ -62,7 +62,7 @@ class ConcurrentPushTest(unittest.TestCase):
         servicer, store = make_servicer()
         n = 50
 
-        # Every push subtracts lr * grad, so after n pushes the value must be -lr * n * grad 
+        # Every push subtracts lr * grad, so after n pushes the value must be -lr * n * grad
         # (Key 7 starts at zero since the storage is empty)
         jobs = [lambda: servicer.Push(push_keys([7], [[1.0, 2.0]]), None)
                 for _ in range(n)]
@@ -77,7 +77,7 @@ class ConcurrentPushTest(unittest.TestCase):
 
         # 20 pushes to key 1 and 30 to key 2, all running concurrently
         jobs = ([lambda: servicer.Push(push_keys([1], [[1.0, 1.0]]), None)
-                 for _ in range(20)] + 
+                 for _ in range(20)] +
                  [lambda: servicer.Push(push_keys([2], [[1.0, 1.0]]), None)
                  for _ in range(30)])
         run_concurrently(jobs)
@@ -97,7 +97,7 @@ class RangeVersusKeyTest(unittest.TestCase):
     def test_pull_range_matches_pull_keys(self):
         servicer, _ = make_servicer(self.SEED)
         # Range [10, 14) means keys 10, 11, 12 and 13
-        by_range = pull_values(servicer, 
+        by_range = pull_values(servicer,
                                pb.PullRequest(range = pb.Range(start=10, end=14)))
         by_keys = pull_values(servicer,
                               pb.PullRequest(keys = [10, 11, 12, 13]))
@@ -220,4 +220,3 @@ class DependencyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-    
