@@ -3,14 +3,16 @@ import parameter_server_pb2
 import parameter_server_pb2_grpc
 import storage
 import threading
+import signal
+import sys
 from concurrent import futures
 from custom_rule import Custom_rule
-import sys
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
-    def __init__(self, storage, custom_rule, owned_range=None):
+    def __init__(self, storage, custom_rule=None, owned_range=None):
         self.storage = storage
-        self.custom_rule = custom_rule
+        # default to the custom rules on this servicer's own storage (what serve() passes)
+        self.custom_rule = custom_rule if custom_rule is not None else Custom_rule(storage)
         self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
@@ -149,10 +151,19 @@ def serve(owned_range=None, port=8000):
     )
     server.add_insecure_port(f'[::]:{port}')
     server.start()
+
+    # SIGTERM = graceful leave (remove_server): finish in-flight RPCs, then exit.
+    # SIGKILL (kill_server) cannot be caught, so that stays abrupt.
+    def _graceful_stop(signum, frame):
+        server.stop(grace=2)
+    signal.signal(signal.SIGTERM, _graceful_stop)
+
     server.wait_for_termination()
 
 if __name__ == "__main__":
-    port = int(sys.argv[1])
-    start = int(sys.argv[2])
-    end = int(sys.argv[3])
-    serve(owned_range=(start, end), port=port)
+    # usage: parameter_server.py [port] [start end]
+    # port defaults to 8000; with no range the server owns every key
+    # (the scenario engine starts servers with just a port)
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
+    owned_range = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else None
+    serve(owned_range=owned_range, port=port)

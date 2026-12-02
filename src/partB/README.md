@@ -28,6 +28,21 @@ the script measures the distance to the target and compares it with the formula
 ```
 
 
+## B4: scenario engine
+
+`scenario.py` starts its own parameter servers (from `src/parameter_server/`) and injects faults
+and elasticity events from a JSON/YAML config, logging each event to a CSV:
+
+```bash
+.venv/bin/python src/partB/scenario.py config.json results/events.csv
+```
+
+Tests for the scenario engine and `WorkerManager`:
+
+```bash
+.venv/bin/python -m unittest discover -s src/partB -p "test_*.py" -v
+```
+
 ## Dead code (maybe run by B2 B4 B5?)
 
 - `worker.run_worker` and `worker.compute` in `worker.py`
