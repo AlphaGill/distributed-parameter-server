@@ -24,7 +24,6 @@ SCHEMAS = {
 class Collector:
 
     def __init__(self, out_dir="output"):
-        # TODO: take this from the output folder named in the experiment config
         self.out_dir = Path(out_dir)
         self.tables = {name: [] for name in SCHEMAS}  # one list of rows per table
         self.lock = threading.Lock()

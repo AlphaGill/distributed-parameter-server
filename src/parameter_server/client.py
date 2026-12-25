@@ -97,7 +97,7 @@ class Client:
         response = self.stub.RegisterRule(request)
         if not response.success:
             raise ValueError(f"Not a recognised rule:  {rule}")
-        
+
         return response
 
     def rightPort(self, listofkeys):

@@ -1,3 +1,5 @@
+import sys
+from pathlib import Path
 import subprocess
 from server_manager import ServerManager
 import grpc
@@ -8,7 +10,7 @@ multi_server = []
 
 
 if __name__ == "__main__":
-    server_manager = subprocess.Popen(['python3', 'server_manager.py'])
+    server_manager = subprocess.Popen([sys.executable, str(Path(__file__).with_name('server_manager.py'))])
     channel = grpc.insecure_channel('localhost:9000')
     grpc.channel_ready_future(channel).result(timeout=5)
     server_stub = server_manager_pb2_grpc.ServerManagerStub(channel)
@@ -17,7 +19,7 @@ if __name__ == "__main__":
 
     for i in response.entries:
         port = 8000 + i.server_id
-        server = subprocess.Popen(['python3', 'parameter_server.py', str(port), str(i.start), str(i.end)])
+        server = subprocess.Popen([sys.executable, str(Path(__file__).with_name('parameter_server.py')), str(port), str(i.start), str(i.end)])
         multi_server.append(server)
         print(f"Started process {i.server_id} with PID {server.pid}")
 

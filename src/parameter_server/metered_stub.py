@@ -54,7 +54,7 @@ class MeteredStub:
             "t_end": time.time_ns(),
             # How out of date the weights were that this round worked on. We can only work
             # this out once the server sends its vector clock back with each pull.
-            "staleness": "",  # TODO
+            "staleness": "",  # Reserved for staleness experiments
         })
         self.in_iteration = False
 

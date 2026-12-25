@@ -28,7 +28,7 @@ class Task:
                 return [value_by_key[k] for k in self.original_keys]
 
         return list_future
-        
+
     def done(self):
         for future in self.future:
             if not future.done():

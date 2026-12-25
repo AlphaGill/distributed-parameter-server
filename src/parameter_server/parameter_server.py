@@ -3,17 +3,19 @@ import parameter_server_pb2
 import parameter_server_pb2_grpc
 import storage
 import threading
-import signal
-import sys
 from concurrent import futures
 from custom_rule import Custom_rule
+import sys
+from range_clocks import RangeClocks, min_clock
+import communication
 
 class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer):
-    def __init__(self, storage, custom_rule=None, owned_range=None):
+    def __init__(self, storage, custom_rule, owned_range=None):
         self.storage = storage
-        # default to the custom rules on this servicer's own storage (what serve() passes)
-        self.custom_rule = custom_rule if custom_rule is not None else Custom_rule(storage)
+        self.custom_rule = custom_rule
         self.owned_range = owned_range # (start, end) this server owns (None means it owns every key)
+        self.clocks = RangeClocks(*(owned_range or (0, 2**63 - 1))) # vector clocks, starting as one clock for the whole partition
+        self.key_cache = {} # Cached key lists, maps signature to keys lists
         self.submitted = set() # handles of every task submitted so far
         self.completed = {} # handles of tasks that have finished; True if it succeeded, False if it failed
         self.handles_cond = threading.Condition() # guards submitted and completed tasks and wakes waiting tasks
@@ -31,9 +33,40 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
         if not owned:
             context.abort(grpc.StatusCode.FAILED_PRECONDITION, "NOT_OWNER")
 
+
+    # The (start, end) key spans a request touches: its range, or one span per key
+    def spans(self, request):
+        if request.HasField("range"):
+            return [(request.range.start, request.range.end)]
+        return [(key, key + 1) for key in request.keys]
+
+
+    # Caches new key lists and their signatures, or refills empty key lists
+    # from the server's cache if only the the signature is sent.
+    def restore_keys(self, request, context):
+        if request.key_sig == 0:
+            return
+        if request.keys:
+            # first time we see this key list, so cache it
+            self.key_cache[request.key_sig] = list(request.keys)
+        elif request.key_sig in self.key_cache:
+            # key list is already in cache
+            request.keys.extend(self.key_cache[request.key_sig])
+        else:
+            # Signature is unknown and no key list included - reject request so
+            # worker resends it with the full key list.
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "UNKNOWN_KEYS")
+
     def Push(self, request, context):
 
+        self.restore_keys(request, context)
         self.check_owner(request, context)
+
+
+        # unpack gradients that were sent compressed
+        if request.packed_gradients:
+            for row in communication.unpack_gradients(request.packed_gradients, self.storage.width):
+                request.gradients.add(values=row)
 
         the_gradients = []
         for vector in request.gradients:
@@ -53,10 +86,14 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             if length != len(the_gradients):
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Gradient and key length mismatch")
             result = self.storage.multi_key_update(request.keys, the_gradients)
-        return parameter_server_pb2.PushResponse(success=True)
+
+        # record this push in the vector clocks and send the resulting clock back
+        clock = min_clock([self.clocks.update(request.worker_id, start, end) for start, end in self.spans(request)])
+        return parameter_server_pb2.PushResponse(success=True, clock=clock)
 
     def Pull(self, request, context):
 
+        self.restore_keys(request, context)
         self.check_owner(request, context)
 
         with self.storage.lock:
@@ -68,7 +105,10 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
             the_vector = []
             for result in results:
                 the_vector.append(parameter_server_pb2.Vector(values=result))
-            return parameter_server_pb2.PullResponse(values=the_vector)
+
+            # attach the current vector clock of the pulled keys
+            clock = min_clock([self.clocks.clock_for(start, end) for start, end in self.spans(request)])
+            return parameter_server_pb2.PullResponse(values=the_vector, clock=clock)
 
     def RegisterRule(self, request, context):
         if request.rule == "sgd":
@@ -85,6 +125,7 @@ class ParameterServerServicer(parameter_server_pb2_grpc.ParameterServerServicer)
 
         # reject tasks whose keys this server does not own
         operation = request.push if request.WhichOneof("op") == "push" else request.pull
+        self.restore_keys(operation, context)
         self.check_owner(operation, context)
 
         with self.handles_cond:
@@ -149,21 +190,12 @@ def serve(owned_range=None, port=8000):
         ParameterServerServicer(storage_instance, the_Custom_rule, owned_range),
         server
     )
-    server.add_insecure_port(f'[::]:{port}')
+    server.add_insecure_port(f'127.0.0.1:{port}')
     server.start()
-
-    # SIGTERM = graceful leave (remove_server): finish in-flight RPCs, then exit.
-    # SIGKILL (kill_server) cannot be caught, so that stays abrupt.
-    def _graceful_stop(signum, frame):
-        server.stop(grace=2)
-    signal.signal(signal.SIGTERM, _graceful_stop)
-
     server.wait_for_termination()
 
 if __name__ == "__main__":
-    # usage: parameter_server.py [port] [start end]
-    # port defaults to 8000; with no range the server owns every key
-    # (the scenario engine starts servers with just a port)
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    owned_range = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else None
-    serve(owned_range=owned_range, port=port)
+    port = int(sys.argv[1])
+    start = int(sys.argv[2])
+    end = int(sys.argv[3])
+    serve(owned_range=(start, end), port=port)

@@ -16,8 +16,8 @@ class MapCache:
         self.lock = threading.Lock() # Workers run on several threads and share one cache
 
     # Tell manager which version we hold - it replies stale = True with
-    # the new map if we are behind. It returns True if the cache is changed and 
-    # False otherwise. 
+    # the new map if we are behind. It returns True if the cache is changed and
+    # False otherwise.
     def refresh(self):
         response = self.stub.GetOwnershipMap(server_manager_pb2.MapRequest(known_version=self.version))
         if not response.stale:

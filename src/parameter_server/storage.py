@@ -1,13 +1,12 @@
-
 import threading
 
 class Storage:
     def __init__(self, storage, width, learning_rate, rule=None):
-        self.storage = storage 
+        self.storage = storage
         self.width = width
         self.learning_rate = learning_rate
         self.lock = threading.Lock()
-        self.rule = rule 
+        self.rule = rule
 
     def getValue(self, keyValue):
         for key in self.storage:
@@ -26,7 +25,7 @@ class Storage:
         for i in range(0, count):
             x.append(self.getValue(keyValues[i]))
         return x
-    
+
     def getrangeofKeys(self, keyValues):
         x = []
         for i in range(keyValues[0], keyValues[1]):
@@ -68,7 +67,7 @@ class Storage:
 
     def range_update(self, listofKeys, listofGradients):
         total_list = []
-        count = 0 
+        count = 0
         if self.rule is None:
             for i in range(listofKeys[0], listofKeys[1]):
                 total_list.append(self.sgd(i, listofGradients[count]))

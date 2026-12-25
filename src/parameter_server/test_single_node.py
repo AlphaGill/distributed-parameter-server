@@ -1,5 +1,5 @@
 """
-Single-node tests for the parameter server (task A4); run from the the_parameter_server folder with:
+Single-node tests for the parameter server; run from the repository root with:
 python -m unittest discover -s src/parameter_server -p "test_*.py" -v
 """
 
@@ -20,7 +20,7 @@ WIDTH = 2
 # Create a fresh servicer and storage
 def make_servicer(initial = None):
     store = storage.Storage(dict(initial or {}), WIDTH, LEARNING_RATE)
-    return parameter_server.ParameterServerServicer(store), store
+    return parameter_server.ParameterServerServicer(store, None), store
 
 # Push gradients for specific keys
 def push_keys(keys, grads):

@@ -33,11 +33,11 @@ class ServerManager:
             start += size
         return ownership
 
-    # Recompute the key split for a new list of servers and 
+    # Recompute the key split for a new list of servers and
     # increase the version number (so clients holding the old map become stale)
     def reassign(self, server_ids):
         new_ownership = self.assign_ranges(server_ids)
-        # Updates map and version simultaneously as a single atomic operation 
+        # Updates map and version simultaneously as a single atomic operation
         # to prevent clients reading a partially updated map state
         with self.lock:
             self.ownership = new_ownership
@@ -69,11 +69,11 @@ class ServerManagerServicer(server_manager_pb2_grpc.ServerManagerServicer):
         return server_manager_pb2.OwnershipMap(version=version, stale=True, entries=entries)
 
 def serve():
-    manager = ServerManager([0,1,2], 1000000) # placeholder: 3 servers over keys 0-999 (change later when we introduce elasticity)
+    manager = ServerManager([0,1,2], 1000000)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=5))
 
-    server_manager_pb2_grpc.add_ServerManagerServicer_to_server(ServerManagerServicer(manager), server) 
-    server.add_insecure_port('[::]:9000') # 8000 is the parameter server's port
+    server_manager_pb2_grpc.add_ServerManagerServicer_to_server(ServerManagerServicer(manager), server)
+    server.add_insecure_port('127.0.0.1:9000') # 8000 is the parameter server's port
     server.start()
     server.wait_for_termination()
 

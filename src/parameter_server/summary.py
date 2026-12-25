@@ -1,22 +1,14 @@
 # Turns the raw rows the Collector gathered into the handful of headline numbers we report
-# for a run: how fast it went, how long calls took, how much data moved, and how quickly
-# things got back to normal after a server was killed or added.
+# for a run: how fast it went, how long calls took, how much data moved and the final convergence distance.
 #
 # Everything here is a plain function over lists of rows, with no server or threads
 # involved, so it can be tested on made-up data where we already know the right answer.
 import math
-import statistics
 from bisect import bisect_right
 
 NS = 1_000_000_000        # nanoseconds in a second
 WINDOW_NS = 1 * NS        # throughput at time t = pushes completed in the second leading up to t
 STEP_NS = NS // 10        # how often we sample that throughput (every 100 ms)
-PRE_NS = 5 * NS           # "normal" throughput = the median over the 5 seconds before an event
-RECOVERED = 0.9           # we call it recovered once throughput is back to 90% of normal
-
-# Scenario events that can disturb throughput, so it's worth measuring a recovery time
-# after them. Things like adding a link delay are left out.
-DISRUPTIVE = {"kill_server", "add_server", "remove_server", "kill_worker", "add_worker"}
 
 
 # The value below which p% of the values fall (p50 is the median).
@@ -51,16 +43,9 @@ def throughput_series(times, step_ns=STEP_NS, window_ns=WINDOW_NS):
     return series
 
 
-# Seconds from the event at t_f until throughput is back to 90% of normal.
-# TODO: implement once the kill-server script exists and its events reach the Collector.
-def recovery_time(series, t_f, pre_ns=PRE_NS, recovered=RECOVERED):
-    return -1.0
-
-
 # Builds the dictionary that gets saved as summary.json at the end of a run.
 # Latency percentiles only use successful calls, so a timeout doesn't pass for a slow
-# success. Recovery times are worked out for every disruptive event the scenario engine
-# fired, which is why its events need copying into the Collector before this is called.
+# success.
 def summarize(collector):
     ops = collector.rows("ops")
     ok = [r for r in ops if r["status"] == "OK"]
@@ -69,16 +54,6 @@ def summarize(collector):
 
     times = push_times(ops)
     duration_s = (times[-1] - times[0]) / NS if len(times) > 1 else 0
-    series = throughput_series(times)
-
-    recoveries = []
-    for event in collector.rows("events"):
-        if event["action"] in DISRUPTIVE:
-            recoveries.append({
-                "action": event["action"],
-                "ts_ns": event["ts_ns"],
-                "t_rec_s": recovery_time(series, int(event["ts_ns"])),
-            })
 
     convergence = collector.rows("convergence")
     return {
@@ -91,5 +66,4 @@ def summarize(collector):
         "bytes_in": sum(r["bytes_in"] for r in ops),
         "total_bytes": sum(r["bytes_out"] + r["bytes_in"] for r in ops),
         "final_distance": convergence[-1]["dist_to_target"] if convergence else None,
-        "recoveries": recoveries,
     }
