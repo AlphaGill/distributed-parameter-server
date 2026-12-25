@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.env*
+*.log
+build/
+data/
+models/
+outputs/
+*.pt
+*.npz
+*_pb2*.py
